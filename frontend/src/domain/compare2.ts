@@ -1,4 +1,5 @@
 import type { EntryRow } from '@/data/types'
+import { parseStrictDelta } from './size-format'
 
 export const MODULE = 'compare2'
 export const ENTITY = '版本对比'
@@ -11,18 +12,9 @@ export const ACTION_RULES: Record<string, string> = {"生成对比": "已确认"
 
 const SEMVER_RE = /^\d+\.\d+\.\d+(-\w+)?$/
 
+// 体积差异复用统一的严格小数规则：+1.2.3KB 这类多小数点读数返回 null，不再 parseFloat 错读。
 function parseDelta(value: string): number | null {
-  const trimmed = value.trim()
-  // 匹配 +123KB, -45KB, +1.2MB 等格式
-  const match = trimmed.match(/^([+-]?)([\d.]+)\s*(kb|mb|KB|MB)?$/)
-  if (!match) {
-    const num = Number(trimmed)
-    return isNaN(num) ? null : num
-  }
-  const sign = match[1] === '-' ? -1 : 1
-  const val = parseFloat(match[2])
-  const unit = (match[3] || '').toLowerCase()
-  return sign * val * (unit === 'mb' ? 1024 : 1)
+  return parseStrictDelta(value)
 }
 
 export function validate(values: Record<string, string>): string[] {
@@ -82,13 +74,29 @@ export function domainSnapshot(rows: EntryRow[]) {
   }
 }
 
-// 按版本对分组统计
-export function compareByVersionPair(rows: EntryRow[]): { from: string; to: string; delta: number }[] {
-  return rows.map(r => ({
-    from: String(r['基准版本'] ?? ''),
-    to: String(r['对比版本'] ?? ''),
-    delta: parseDelta(String(r['体积差异'] ?? '')) || 0,
-  })).sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta))
+// 按版本对分组统计。每个生成数字都带原值、严格合法性与来源标注：
+// 版本对比登记本身来自人工登记；若该对比已走原确认更正并绑定浏览器实测，
+// 更正面板/版本收益报告会另外给出“浏览器实际收到的同发布响应”读数。
+export function compareByVersionPair(rows: EntryRow[]): {
+  from: string
+  to: string
+  delta: number
+  raw: string
+  valid: boolean
+  source: '人工登记'
+}[] {
+  return rows.map(r => {
+    const raw = String(r['体积差异'] ?? '')
+    const parsed = parseDelta(raw)
+    return {
+      from: String(r['基准版本'] ?? ''),
+      to: String(r['对比版本'] ?? ''),
+      delta: parsed ?? 0,
+      raw,
+      valid: parsed !== null,
+      source: '人工登记' as const,
+    }
+  }).sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta))
 }
 
 // 找出体积增加最多的对比

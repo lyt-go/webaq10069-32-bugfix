@@ -2,6 +2,7 @@ import { MODULE_BY_KEY } from '@/data/modules'
 import { allRows, listRows, resetRows, saveRows } from '@/data/local-store'
 import type { ActionResult, EntryRow, ModuleMeta, OverviewResult, PageResult } from '@/data/types'
 import { domainFor } from '@/domain'
+import { buildVolumeVersionCSV } from '@/domain/size'
 
 // 会写进数据的「往回走」动作：命中就把这条记录标成异常态，看板上能一眼看出来。
 const NEGATIVE_ACTIONS = ['撤回', '撤销', '作废', '拒绝', '驳回', '停用', '忽略', '下线', '回滚']
@@ -33,7 +34,7 @@ export function createEntry(key: string, values: Record<string, string>): Action
   const meta = moduleMeta(key)
   const missing = domainFor(key).validate(values)
   if (missing.length) {
-    return { ok: false, message: `缺少必填字段：${missing.join('、')}` }
+    return { ok: false, message: `登记校验未通过：${missing.join('；')}` }
   }
   const rows = listRows(key)
   const id = Math.max(0, ...rows.map((row) => Number(row.id) || 0)) + 1
@@ -321,18 +322,13 @@ export function confirmRuntimeAndCleanDead(runtimeId: number): ActionResult {
 
 // ===== 体积关联导出 =====
 
-// 按版本导出体积统计汇总
+// 按版本导出体积统计汇总。
+// 登记校验 / 总体积节省 / 版本汇总共用 domain/size-format 的严格解析规则：
+// 1.2.3KB 这类非法小数不再被 parseFloat 错读成 1.2，而是计入“无效登记”列并保留原值。
 export function exportVolumeByVersion(): { filename: string; content: string } {
-  const { volumeByVersion } = domainFor('size') as { volumeByVersion: (rows: EntryRow[]) => Record<string, { before: number; after: number }> }
   const sizeRows = listRows('size')
-  const dist = volumeByVersion(sizeRows)
-  const lines = ['版本,压缩前(KB),压缩后(KB),节省(KB),节省率']
-  for (const [version, { before, after }] of Object.entries(dist)) {
-    const saved = before - after
-    const rate = before > 0 ? ((saved / before) * 100).toFixed(1) : '0'
-    lines.push(`${version},${before},${after},${saved},${rate}%`)
-  }
-  return { filename: 'volume-by-version.csv', content: `\uFEFF${lines.join('\n')}` }
+  const content = buildVolumeVersionCSV(sizeRows)
+  return { filename: 'volume-by-version.csv', content }
 }
 
 export function downloadVolumeByVersion(): void {

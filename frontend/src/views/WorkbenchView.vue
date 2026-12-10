@@ -46,6 +46,9 @@
       </span>
     </p>
 
+    <SizeGovernancePanel v-if="meta.key === 'size'" />
+    <CompareCorrectionPanel v-else-if="meta.key === 'compare2'" />
+
     <form class="filter-bar" @submit.prevent="reload">
       <label v-for="field in filterFields" :key="field" class="filter-item">
         <span>{{ field }}</span>
@@ -59,6 +62,8 @@
       <thead>
         <tr>
           <th v-for="column in meta.fields" :key="column">{{ column }}</th>
+          <th v-if="meta.key === 'size'">尺寸核验（统一规则）</th>
+          <th v-if="meta.key === 'compare2'">差异读数核验</th>
           <th>当前状态</th>
           <th>可执行动作</th>
         </tr>
@@ -66,6 +71,26 @@
       <tbody>
         <tr v-for="row in rows" :key="String(row.id)" :data-testid="`row-${row.id}`" :data-status="String(row.status)">
           <td v-for="column in meta.fields" :key="column">{{ row[column] ?? '—' }}</td>
+          <td v-if="meta.key === 'size'">
+            <span
+              class="badge"
+              :class="sizeVerdict(row).legal ? 'badge-ok' : 'badge-bad'"
+              :data-testid="`table-size-badge-${row.id}`"
+              :title="sizeVerdict(row).problems.join('；') || '严格解析合法'"
+            >
+              {{ sizeVerdict(row).legal ? '合法' : '非法·不计入' }}
+            </span>
+          </td>
+          <td v-if="meta.key === 'compare2'">
+            <span
+              class="badge"
+              :class="compareDeltaValid(row) ? 'badge-ok' : 'badge-bad'"
+              :data-testid="`table-compare-badge-${row.id}`"
+              :title="compareDeltaValid(row) ? '体积差异按严格小数规则解析合法（来源：人工登记）' : '体积差异含非法小数，版本对比数字不得采用'"
+            >
+              {{ compareDeltaValid(row) ? '人工登记·合法' : '人工登记·非法' }}
+            </span>
+          </td>
           <td>{{ row.status }}</td>
           <td class="row-actions">
             <button
@@ -81,7 +106,7 @@
           </td>
         </tr>
         <tr v-if="!rows.length">
-          <td :colspan="meta.fields.length + 2" class="empty-state">
+          <td :colspan="meta.fields.length + 2 + (meta.key === 'size' || meta.key === 'compare2' ? 1 : 0)" class="empty-state">
             暂无{{ meta.name }}数据，可先登记{{ meta.entity }}
           </td>
         </tr>
@@ -101,6 +126,7 @@
             {{ creating ? '提交中…' : '确认登记' }}
           </button>
         </div>
+        <div v-if="errorMessage" class="modal-error" data-testid="create-form-error" role="alert">{{ errorMessage }}</div>
       </form>
     </div>
 
@@ -127,10 +153,21 @@ import {
 } from '@/api/local-service'
 import { domainFor } from '@/domain'
 import { listRows } from '@/data/local-store'
+import { evaluateSizeRow, parseStrictDelta } from '@/domain/size-format'
+import SizeGovernancePanel from '@/components/SizeGovernancePanel.vue'
+import CompareCorrectionPanel from '@/components/CompareCorrectionPanel.vue'
 import type { EntryRow } from '@/data/types'
 
 const props = defineProps<{ moduleKey: string }>()
 const meta = moduleMeta(props.moduleKey)
+
+function sizeVerdict(row: EntryRow) {
+  return evaluateSizeRow(row)
+}
+
+function compareDeltaValid(row: EntryRow): boolean {
+  return parseStrictDelta(String(row['体积差异'] ?? '')) !== null
+}
 const rows = ref<EntryRow[]>([])
 const total = ref(0)
 const errorMessage = ref('')
@@ -170,9 +207,11 @@ const crossModuleData = computed(() => {
       items.push({ label: '首模块引用关联数', value: String(refCount) })
     }
     if (meta.key === 'size') {
-      const domain = domainFor('size') as { totalVolumeSaved: (rows: EntryRow[]) => number }
+      const domain = domainFor('size') as { totalVolumeSaved: (rows: EntryRow[]) => number; invalidRows: (rows: EntryRow[]) => unknown[] }
       const saved = domain.totalVolumeSaved(rows.value)
-      items.push({ label: '总体积节省', value: `${saved}KB` })
+      const invalidCount = domain.invalidRows(rows.value).length
+      items.push({ label: '总体积节省（严格规则·不含非法登记）', value: `${saved}KB` })
+      items.push({ label: '非法登记（原值保留不计入）', value: String(invalidCount) })
     }
     if (meta.key === 'cycled') {
       const moduleRows = listRows('module')

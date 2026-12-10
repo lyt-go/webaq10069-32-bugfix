@@ -45,6 +45,8 @@ export function saveRows(key: string, rows: EntryRow[]): void {
   cache = next
   if (typeof window !== 'undefined' && window.localStorage) {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
+    // 同标签内通知专用面板（Workbench 自身会 reload，其它面板靠此事件刷新）。
+    window.dispatchEvent(new CustomEvent('chunk-station:entries-changed', { detail: { key } }))
   }
 }
 

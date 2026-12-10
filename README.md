@@ -70,3 +70,34 @@ npm run build
 - 状态流转由 `local-service.ts` 统一落盘，模块级字段校验和动作规则在
   `frontend/src/domain/<模块>.ts`，共享页面不写业务判断。
 - 想回到初始数据：清掉浏览器里 `chunk-station:entries` 这一项，或调用 `resetModule(模块)`。
+
+## 体积尺寸统一解析与版本更正验收
+
+- 尺寸读数只有一份严格规则：`frontend/src/domain/size-format.ts` 的 `parseSize`。
+  数字至多一个小数点，单位仅 `KB/K`、`MB/M`（MB×1024）；`1.2.3KB` 一律判非法，
+  原始字符串保留、绝不被 `parseFloat` 错读成 `1.2`。体积登记校验、总体积节省、
+  各版本汇总、`volume-by-version.csv` 与新版本收益导出全部走它；非法历史登记在
+  「体积统计」页的原值核验表与 CSV「无效原值与原因」列可查，且不进入任何合计。
+- 「体积统计」页新增 `SizeGovernancePanel`：原值核验、严格口径总节省、
+  「导出版本汇总CSV」、按版本「导出版本收益」（JSON+CSV）、收益回执与
+  「从该文件对应原报告发起实际复查」入口、审计回查。
+- 「版本对比」页新增 `CompareCorrectionPanel`：对已发出的原确认（compare2 已确认行）
+  「从原确认点更正」，快照原确认采用的人工输入与原值、关联拆包报告与尺寸登记，
+  绑定旧版真实脚本的 gzip/不压缩两次浏览器实测（`src/api/script-measure.ts`，
+  含字节数、Content-Encoding/Length、SHA-256 指纹与版本头），生成更正记录与
+  三条件验收清单（更正已受理 / 旧版读数真实到齐 / 值班人尚未收到文件）。
+  更正可在提交时证据齐备即受理（路径 A），也可先交付「待补」收益文件，
+  再从回执对原报告发起真实复查（路径 B）；同路径被另一版本同名脚本替换时，
+  指纹/版本不符的响应不得顶替，复查会改走旧版不可变地址核验。
+- 工作流数据（实测、更正、回执、审计）保存在独立 localStorage 键
+  `chunk-station:script-measurements|corrections|gain-receipts|audit-events`，
+  另一标签的捕获页路由为 `/script-capture`（支持 `?url=&version=` 自动捕获，
+  经 BroadcastChannel 实时回传工作台）。
+- 真实脚本夹具在 `backend/`：`node backend/generate-fixtures.mjs` 生成确定性的
+  旧版 `1.2.3`（1200B，gzip 653B，指纹 `711cbacf…`）与新版 `1.2.4`（2048B，
+  指纹 `7707ae1b…`）；`node backend/server.mjs` 在 `127.0.0.1:8787` 提供
+  `/runtime/app.js`（可经 `POST /__control/version` 在 old/new 间替换同一路径）、
+  `/runtime/versions/<version>/app.js` 不可变快照与 gzip 协商。`npm run dev` 时
+  Vite 插件 `frontend/src/plugins/script-fixture.ts` 已把同一夹具同源挂到
+  `http://127.0.0.1:5173/runtime`，页面默认填 `/runtime/app.js` 即可实测。
+- 端到端验收脚本与证据见 `verify/README.md`（81 项断言全部通过）。
